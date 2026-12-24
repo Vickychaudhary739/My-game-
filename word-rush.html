@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Word Rush</title>
+<meta name="claude:search" content="A timed word scramble game. Tap or type shuffled letters to build the hidden word, keep a combo going, and climb levels. Bright mobile-friendly puzzle also known as an anagram game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#161338;--card:#ffffff1c;--ink:#f5f3ff;--mut:#a9a4d6;--acc:#ffc83d;--ok:#3ee6a0;--bad:#ff6b7a}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;display:flex;justify-content:center;min-height:100vh}
+main{width:100%;max-width:440px;padding:16px;box-sizing:border-box;text-align:center}
+body{background:radial-gradient(circle at 15% 10%,#7b2ff7 0,transparent 45%),radial-gradient(circle at 90% 85%,#f72f8e 0,transparent 45%),var(--bg);background-attachment:fixed}
+button:active{transform:translateY(3px) scale(.96)}
+button{font:inherit;color:inherit;border:0;border-radius:12px;background:var(--card);padding:12px 18px;cursor:pointer;touch-action:manipulation}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+h1{margin:4px 0 12px;font-size:36px;letter-spacing:4px;background:linear-gradient(90deg,#ffc83d,#ff6bd6,#5ee7ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+#mute{position:absolute;top:8px;right:8px;padding:8px 10px}
+.spark{position:fixed;width:8px;height:8px;border-radius:2px;pointer-events:none;animation:fly .8s ease-out forwards}
+@keyframes fly{to{transform:translate(var(--x),var(--y)) rotate(360deg);opacity:0}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stats div{background:var(--card);border-radius:12px;padding:8px;font-size:12px;color:var(--mut)}
+.stats b{display:block;font-size:20px;color:var(--ink)}
+.bar{height:8px;background:var(--card);border-radius:8px;margin:14px 0;overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:var(--ok)}
+</style>
+<button id="mute" aria-label="Sound on or off">🔊</button>
+<h1>WORD RUSH</h1>
+<div class="stats">
+<div>Score<b id="score">0</b></div><div>Level<b id="level">1</b></div><div>Combo<b id="combo">x1</b></div><div>Best<b id="best">0</b></div>
+</div>
+<div class="bar"><i id="time"></i></div>
+<style>
+#msg{min-height:44px;color:var(--mut)}
+.row{display:flex;justify-content:center;gap:6px;margin:12px 0;flex-wrap:wrap}
+.slot,.tile{width:44px;height:52px;padding:0;font-size:24px;font-weight:800;border-radius:10px}
+.slot{border:2px dashed var(--mut);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+.tile{background:linear-gradient(#ffe27a,#ffab2e);color:#3a1d00;box-shadow:0 5px #b8641a,0 8px 14px #0006;animation:pop .25s}@keyframes pop{from{transform:scale(.6)}}
+.tile:disabled{opacity:.2}
+.shake{animation:s .3s}@keyframes s{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+#start{background:linear-gradient(90deg,#3ee6a0,#5ee7ff);box-shadow:0 5px #178a72;color:#06311f;font-weight:800;font-size:18px;width:100%}
+</style>
+<div id="msg">Letters se sahi word banao. Time khatam hone se pehle!</div>
+<div class="row" id="slots"></div>
+<div class="row" id="tiles"></div>
+<div class="row" id="ctrl" hidden>
+<button id="back">⌫ Undo</button><button id="mix">Shuffle</button><button id="hint">Hint (−3s)</button><button id="skip">Skip (−5s)</button>
+</div>
+<button id="start">Play</button>
+</main>
+<script>
+const W={3:"CAT SUN DOG MAP PEN BOX CUP HAT BUS JAM ICE KEY FOX ANT BEE COW OWL RED SKY TOY".split(" "),
+4:"BOOK TREE FISH MOON STAR RAIN FIRE BIRD LION MILK DOOR GAME KITE FROG SHIP LAMP DESK RING SNOW WIND CAKE DUCK GOLD KING".split(" "),
+5:"APPLE TIGER HOUSE WATER CHAIR BREAD PLANT RIVER CLOUD SMILE TRAIN HORSE MANGO PIZZA ROBOT BEACH CANDY DREAM GRAPE MUSIC PHONE ZEBRA LEMON QUEEN".split(" "),
+6:"BANANA SCHOOL GARDEN PENCIL ROCKET MONKEY WINDOW CASTLE FLOWER ORANGE PLANET DRAGON GUITAR JUNGLE MARKET SILVER BRIDGE CAMERA FRIEND SUMMER".split(" "),
+7:"RAINBOW KITCHEN DIAMOND PENGUIN LIBRARY BALLOON CHICKEN MORNING VILLAGE JOURNEY BICYCLE DOLPHIN CRICKET MONSOON PEACOCK LANTERN".split(" ")};
+const $=id=>document.getElementById(id);
+let score,level,combo,solved,left,max,word,letters,picked,used=[],timer,playing=false,locked,last,hints;
+let best=0;try{best=+localStorage.getItem("wr-best")||0}catch(e){}
+$("best").textContent=best;
+let ac,muted=false;
+// short synth tones: [frequency, start delay, length]
+function play(notes,type="triangle"){
+  if(muted)return;
+  try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+  notes.forEach(([f,d,l])=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+d;
+    o.type=type;o.frequency.value=f;g.gain.setValueAtTime(.18,t);g.gain.exponentialRampToValueAtTime(.001,t+l);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+l)})}catch(e){}
+}
+const seq=(f,step=.08,len=.18)=>f.map((x,i)=>[x,i*step,len]);
+function burst(){for(let i=0;i<24;i++){const e=document.createElement("i");e.className="spark";
+  e.style.cssText=`left:50%;top:45%;background:hsl(${Math.random()*360} 95% 65%);--x:${Math.random()*320-160}px;--y:${Math.random()*320-160}px`;
+  document.body.append(e);setTimeout(()=>e.remove(),800)}}
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+// same letters as the answer are accepted if they form any listed word
+const all=new Set(Object.values(W).flat());
+const key=w=>[...w].sort().join("");
+function next(){
+  const n=Math.min(7,3+((level-1)/1|0));
+  let pool=W[n].filter(w=>!used.includes(w));
+  if(!pool.length){used=used.filter(w=>w.length!==n);pool=W[n]}
+  word=pool[Math.random()*pool.length|0];used.push(word);
+  do{letters=shuffle([...word])}while(letters.join("")===word);
+  picked=[];hints=0;locked=false;draw();
+}
+function draw(){
+  $("slots").innerHTML=[...word].map((_,i)=>`<div class="slot">${i<picked.length?letters[picked[i]]:""}</div>`).join("");
+  $("tiles").innerHTML="";
+  letters.forEach((c,i)=>{const b=document.createElement("button");b.className="tile";b.textContent=c;b.disabled=picked.includes(i);b.onclick=()=>pick(i);$("tiles").append(b)});
+  $("score").textContent=score;$("level").textContent=level;$("combo").textContent="x"+combo;
+}
+function pick(i){
+  if(!playing||locked||picked.includes(i))return;
+  picked.push(i);play(seq([420+picked.length*70],0,.1),"sine");draw();
+  if(picked.length===word.length)check();
+}
+function check(){
+  const g=picked.map(i=>letters[i]).join("");
+  if(g===word||(all.has(g)&&key(g)===key(word))){
+    const pts=word.length*10*combo;score+=pts;solved++;combo=Math.min(5,combo+1);
+    left=Math.min(max,left+word.length+1);
+    let m="✅ "+g+"  +"+pts;
+    if(solved%4===0){level++;m+=" · Level "+level+"!"}
+    $("msg").textContent=m;burst();play(solved%4===0?seq([523,659,784,1047,1319],.1,.25):seq([523,659,784,523+combo*200]));locked=true;draw();last=setTimeout(()=>playing&&next(),450);
+  }else{
+    play(seq([220,160],.12),"sawtooth");combo=1;$("msg").textContent="❌ Phir try karo";
+    const s=$("slots");s.classList.remove("shake");void s.offsetWidth;s.classList.add("shake");
+    locked=true;last=setTimeout(()=>{picked=[];locked=false;draw()},350);
+  }
+}
+function tick(){
+  const before=Math.ceil(left);left-=0.1;if(left>0&&left<=8&&Math.ceil(left)<before)play(seq([900],0,.07),"square");const p=Math.max(0,left/max*100);
+  $("time").style.width=p+"%";$("time").style.background=p<25?"var(--bad)":"var(--ok)";
+  if(left<=0)end();
+}
+function start(){
+  clearInterval(timer);clearTimeout(last);
+  score=0;level=1;combo=1;solved=0;max=left=45;used=[];playing=true;
+  $("start").hidden=true;$("ctrl").hidden=false;$("msg").textContent="Go!";play(seq([392,523,784]));
+  next();timer=setInterval(tick,100);
+}
+function end(){
+  playing=false;clearInterval(timer);clearTimeout(last);
+  const rec=score>best;play(rec?seq([523,659,784,1047],.12,.3):seq([440,349,262],.18,.3));if(rec){best=score;try{localStorage.setItem("wr-best",best)}catch(e){}}
+  $("best").textContent=best;
+  $("msg").textContent=(rec?"🏆 New best! ":"Time up! ")+"Score "+score+" · Word tha: "+word;
+  $("ctrl").hidden=true;$("start").hidden=false;$("start").textContent="Play again";
+}
+function undo(){if(playing&&!locked){picked.pop();draw()}}
+$("start").onclick=start;
+$("mute").onclick=()=>{muted=!muted;$("mute").textContent=muted?"🔇":"🔊"};
+$("back").onclick=undo;
+$("mix").onclick=()=>{if(playing&&!locked){picked=[];shuffle(letters);draw()}};
+$("hint").onclick=()=>{if(playing&&!locked&&hints<word.length-1){hints++;left-=3;combo=1;$("msg").textContent="Shuru hota hai: "+word.slice(0,hints);picked=[];draw()}};
+$("skip").onclick=()=>{if(playing&&!locked){$("msg").textContent="Word tha: "+word;left-=5;combo=1;next()}};
+addEventListener("keydown",e=>{
+  if(e.key==="Backspace")return undo();
+  const c=e.key.toUpperCase();
+  if(playing&&c.length===1){const i=letters.findIndex((x,i)=>x===c&&!picked.includes(i));if(i>=0)pick(i)}
+});
+</script>
+</body>
+</html>
